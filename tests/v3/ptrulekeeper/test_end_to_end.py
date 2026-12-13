@@ -63,27 +63,21 @@ def test_end_to_end_user_scenario(monkeypatch):
                       if r.site_domain == "m-team.io" and r.level is RiskLevel.CRITICAL]
     assert not mteam_critical, f"馒头状态良好却报了严重：{[r.title for r in mteam_critical]}"
 
-    # 页面能渲染。
-    #
-    # 这次改版中途试过 Vue 联邦模式，那时 get_page() 必须返回空列表，
-    # 断言一度改成「payload 能组装」。最终定在 JSON 模式，页面重新由
-    # build_page() 生成，所以断言回到「组件树非空」。
-    # 它保证的是同一件事：用户打开详情页能看到内容，而不是一片空白。
-    page = plugin.get_page()
-    assert isinstance(page, list) and page, "详情页必须产出组件树，否则用户看到空白"
+    # Vue 详情页的数据接口应包含刚才计算的风险。
+    envelope = plugin.api_report()
+    assert envelope["success"] is True
+    dumped = json.dumps(envelope["data"], ensure_ascii=False)
+    assert "猫站" in dumped, "详情页数据里必须出现刚报出风险的站点，否则用户找不到问题"
 
-    components = [n.get("component") for n in page if isinstance(n, dict)]
-    assert "style" in components, "详情页缺 style 节点，整页会没有样式"
-
-    dumped = json.dumps(page, ensure_ascii=False)
-    assert "猫站" in dumped, "详情页里必须出现刚报出风险的站点，否则用户找不到问题"
+    # Vue 模式下宿主丢弃 page 字段，插件不再生成多余的 JSON 组件树。
+    assert plugin.get_page() == []
 
     # 通知能生成
     from plugins.v3.ptrulekeeper.render import render_alerts
     text = render_alerts(report)
     assert "猫站" in text
 
-    print("\n页面组件数:", len(page))
+    print("\n详情页站点数:", len(envelope["data"]["sites"]))
     print("通知文本长度:", len(text))
 
 

@@ -130,7 +130,7 @@ MoviePilot 生态里已有几个相邻插件，本插件刻意避开重叠：
 
 ```
 ptrulekeeper/
-├── __init__.py   主类：生命周期、配置、API、定时任务、通知去重
+├── __init__.py   主类：生命周期、配置、API、定时任务、通知去重与渲染模式
 ├── models.py     数据模型（SiteRule 30+ 字段、Risk、SiteView、Report）
 ├── builtin.py    内置预置库，每条附原文与出处
 ├── ruleset.py    三层规则合并、域名匹配、搜索、统计
@@ -138,34 +138,38 @@ ptrulekeeper/
 ├── collector.py  只读 MoviePilot 站点与账号数据
 ├── alerts.py     风险判定（登录、H&R、分享率、凭据、规则质量）
 ├── render.py     通知与详情的纯文本渲染
-├── payload.py    只读数据接口：把模型转成 JSON-safe 字典（供 /report）
-├── page.py       全部界面：配置表单、规则详情页、仪表盘（Vuetify JSON）
-└── agent.py      智能助手只读工具
+├── payload.py    只读数据接口：把模型转成 JSON-safe 字典（供 /report 与 Vue 页面）
+├── page.py       Vuetify JSON 的备用详情页与仪表盘
+├── styles.py     Vuetify JSON 备用详情页样式
+├── agent.py      智能助手只读工具
+├── frontend/     Vue 联邦组件源码：配置页与详情页
+│   └── src/components/
+└── dist/assets/  宿主加载的联邦构建产物，需随插件提交
 ```
 
-界面走宿主默认的 **Vuetify JSON 模式**：`get_render_mode()` 返回 `("vuetify", None)`，
-宿主直接渲染 `get_form()` / `get_page()` / `get_dashboard()` 返回的组件树。
-**没有前端构建产物**（无 `frontend/`、无 `dist/`、无 npm 依赖），改界面就是改 `page.py`，
-改完重启生效。
+配置页和详情页使用 **Vue 联邦组件**：`get_render_mode()` 返回 `("vue", "dist/assets")`，
+宿主分别加载 `Config.vue` 和 `Page.vue`。配置页通过宿主的 `save` 事件保存；详情页从
+`/report` 读取结构化数据。修改这两个页面后，需要在 `frontend/` 下构建并提交更新后的
+`dist/assets/`，然后重启或刷新插件。
 
-第二个返回值写 `None` 而不是 `"dist/assets"`：非 vue 模式下宿主根本不读它，
-写成路径只会让人以为还有个产物要维护。
+`get_form()`、`get_page()` 和 `get_dashboard()` 仍保留宿主接口：设置 schema 与仪表盘继续由
+宿主使用；`get_page()` 在 Vue 模式返回空列表，避免生成宿主会丢弃的 JSON 页面树，在 Vuetify
+模式仍构建完整回退详情页。Vue 详情页挂载时会调用 `/report`，不能把这个接口当作仅供外部
+脚本使用。
 
-三个 hook 返回空就会被判为「界面不存在」，改动时别顺手清空：
+宿主仍要求这些 hook 返回有效内容，不能因当前配置页和详情页走 Vue 就清空它们：
 
-- `get_form()` 必须返回非空 schema（空 schema 设置页空白，与 Vue 模式相反）
-- `get_page()` 的组件树必须含 `style` 节点，否则整页无样式
+- `get_form()` 必须返回非空 schema，宿主用它读取配置模型与默认值
+- `get_page()` 在 Vuetify 模式的备用组件树必须完整且包含样式节点，以支持 JSON 回退
 - `get_dashboard()` 的 `elements` 必须非空
 
-**条件显示要写宿主的 Vue 插值语法**：`{"show": "{{notify}}"}`，表达式里直接写
-model 键名，既没有 `model.` 前缀也没有 JS 的 `!!`。参照官方 `imdbsource`——字段
-`{"model": "mtype"}` 配 `{"show": "{{mtype == 'movies'}}"}`。写错了不报错，
-只是条件静默失效：该隐藏的控件一直在，用户填了不生效的配置还以为生效了。
-`page._show_when()` 就是为了让这类错法不可能出现而存在的。
+Vue 页面与 JSON 回退页是两套界面实现。修改 `Config.vue` 时，要保留宿主配置模型中的字段、
+默认值和保存行为；修改 `Page.vue` 时，业务展示口径应来自 `/report` 返回值，不要在前端
+重新推导规则和风险。
 
-**CSS 是插进宿主主文档 `<head>` 的**，`{"component": "style"}` 的每条选择器都必须
-限定在 `.ptrk` 下。裸选择器（`.v-card` / `html` / `body`）会改到整个主程序界面，
-且关掉插件后仍然生效。
+前端构建配置会把组件样式注入对应 JavaScript chunk，避免 JS 与 CSS 分开缓存后版本错配。
+不要恢复独立 CSS 加载路径；调整 `vite.config.js`、联邦共享依赖或 CSS 注入方式前，先检查
+本节 0.0.30 的故障记录和 `test_frontend_artifact.py` 的产物契约。
 
 测试：`MyPlugins/tests/v3/ptrulekeeper/`
 宿主契约：`MyPlugins/tests/host/test_host_contract_ptrulekeeper.py`（需在宿主环境运行）
@@ -210,7 +214,7 @@ cd ../MoviePilot && python -m pytest tests/integration/plugin/test_host_contract
 响应一律是宿主的**三键信封** `{success, message, data}`，业务数据放进 `data`。
 多一个或少一个键都会被前端判成 `invalid-envelope`，界面显示"服务器返回了无效响应"。
 
-`/report` 是纯只读数据接口，页面本身不依赖它——它是给外部脚本或智能助手用的。
+`/report` 是纯只读数据接口，也是 Vue 详情页的数据来源；外部脚本和智能助手也可以使用。
 检查前调用会返回失败信封，而不是空数据，这样调用方能区分"没检查过"和"检查过但没风险"。
 
 ## 已知限制

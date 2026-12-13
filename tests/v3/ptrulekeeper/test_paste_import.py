@@ -187,7 +187,7 @@ def test_form_textarea_uses_whitelisted_component(plugin):
     assert "VAceEditor" not in components
 
 
-def test_page_points_to_config_page_not_missing_button(plugin):
+def test_page_points_to_config_page_not_missing_button(plugin, monkeypatch):
     """
     详情页空态文案不能指向本页不存在的入口。
 
@@ -199,6 +199,7 @@ def test_page_points_to_config_page_not_missing_button(plugin):
     真正要守的是：**不能让人在本页找入口**——不能出现「点下方」这类
     指向当前页的指示，提到录入时必须说清在「设置页」。
     """
+    monkeypatch.setattr(plugin, "get_render_mode", lambda: ("vuetify", None))
     page = plugin.get_page()
     joined = _page_texts(page)
     if "录入规则" in joined:
@@ -239,7 +240,7 @@ def _page_texts(page: list) -> str:
     return "".join(texts)
 
 
-def test_import_notice_is_taken_by_report_in_vue_mode(plugin):
+def test_import_notice_is_taken_by_report_in_vue_mode(plugin, monkeypatch):
     """
     Vue 模式下，回执必须由 ``api_report()`` 取出，**不是** ``get_page()``。
 
@@ -263,21 +264,12 @@ def test_import_notice_is_taken_by_report_in_vue_mode(plugin):
     - 若哪天回退到 JSON：``get_page()`` 恢复 take 语义。这条测试同时守两端，
       回退时它会变红，提醒把那半边的行为也切回去。
     """
-    from plugins.v3.ptrulekeeper.payload import report_payload as _rp  # noqa: F401
-
     plugin.init_plugin({"enabled": True, "import_rules": SAMPLE_BUNDLE})
 
-    mode, _ = plugin.get_render_mode()
-
-    # ---- Vue 模式：get_page 只 peek，绝不消费 ----
-    first_page = _page_texts(plugin.get_page())
-    assert "已导入" in first_page, "导入成功后第一次渲染应当给出回执"
-
-    second_page = _page_texts(plugin.get_page())
-    assert "已导入" in second_page, (
-        "Vue 模式下 get_page 的返回值会被宿主丢弃，它不该消费回执。"
-        "这里若变红，说明有人把 take 语义加回去了——用户会看不到导入结果"
-    )
+    # ---- Vue 模式：get_page 返回值被丢弃，不构建 JSON，也不消费回执 ----
+    assert plugin.get_page() == []
+    assert plugin.get_page() == []
+    assert plugin._pasted_notice and "已导入" in plugin._pasted_notice
 
     # ---- 真正的取出口：api_report ----
     envelope = plugin.api_report()
@@ -292,13 +284,12 @@ def test_import_notice_is_taken_by_report_in_vue_mode(plugin):
         "回执是一次性动作的结果，第二次请求还带着它，会被读成当前状态"
     )
 
-    # ---- 回退到 JSON 模式时，get_page 必须恢复 take 语义 ----
-    if mode != "vue":
-        # 这条分支现在不会走到，留在代码里是为了让回退时能立刻发现
-        assert "已导入" not in _page_texts(plugin.get_page())
+    # ---- Vuetify 回退：get_page 恢复构建与 take 语义 ----
+    monkeypatch.setattr(plugin, "get_render_mode", lambda: ("vuetify", None))
+    assert "已导入" not in _page_texts(plugin.get_page())
 
 
-def test_failure_notice_lasts_until_resolved(plugin):
+def test_failure_notice_lasts_until_resolved(plugin, monkeypatch):
     """
     失败提示则**不能**只显示一次。
 
@@ -306,6 +297,7 @@ def test_failure_notice_lasts_until_resolved(plugin):
     回来时还需要看到哪里错了。所以只有成功回执是一次性的。
     """
     plugin.init_plugin({"enabled": True, "import_rules": "{这不是 JSON"})
+    monkeypatch.setattr(plugin, "get_render_mode", lambda: ("vuetify", None))
 
     assert "解析失败" in _page_texts(plugin.get_page()), "坏内容应当在页面上说明原因"
     assert "解析失败" in _page_texts(plugin.get_page()), (

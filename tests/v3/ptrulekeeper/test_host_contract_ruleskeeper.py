@@ -223,41 +223,24 @@ class TestHostContract:
             "先在前端目录跑 npm run build"
         )
 
-    def test_get_page_still_builds_json_in_vue_mode(self, plugin):
-        """
-        Vue 模式下 ``get_page()`` 仍要产出完整组件树。
+    def test_get_page_skips_discarded_json_in_vue_mode(self, plugin, monkeypatch):
+        """Vue 模式下宿主丢弃 page；不要再构建并序列化这棵树。"""
+        import importlib
 
-        ## 为什么「反正没人看」也要测
-
-        宿主在 vue 模式下拿到 ``render_mode`` 后确实丢弃 ``page``。但这个方法
-        是 JSON 模式的完整实现，**回退渲染模式时它必须还在且是对的**。
-        写成 vue 下直接 ``return []`` 会让回退那天直接白屏，而那时没人会
-        记得「原来是为了省一次计算」。
-
-        另一个理由更实际：``page.build_page()`` 里那些断言与格式化
-        （缺失值显示「—」、账号四格口径、风险分组顺序）只在它被调用时才
-        执行。vue 下不调它，这些逻辑就彻底没有测试覆盖了——直到有人回退。
-        """
-        page = plugin.get_page()
-        assert isinstance(page, list)
-        assert page, "get_page 不能返回空列表，回退到 JSON 模式时会是白屏"
-
-        # _page() 的唯一出口约定：style 必须和根节点一起返回
-        components = [node.get("component") for node in page if isinstance(node, dict)]
-        assert "style" in components, (
-            "详情页缺少 style 节点，整页会没有样式（hero 退化成裸文字流）"
+        ptrulekeeper = importlib.import_module("plugins.v3.ptrulekeeper")
+        monkeypatch.setattr(
+            ptrulekeeper,
+            "build_page",
+            lambda *args, **kwargs: pytest.fail("Vue 模式不应构建 JSON 页面"),
         )
+        assert plugin.get_page() == []
 
-    def test_get_page_builds_json(self, plugin):
-        """
-        JSON 模式下详情页必须真的产出组件树。
-
-        Vue 模式下这里返回空列表（交给远程组件），若忘了改回来，
-        用户看到的是完全空白的详情页——宿主不报错，只是一片白。
-        """
+    def test_get_page_builds_json_in_vuetify_mode(self, plugin, monkeypatch):
+        """切回 Vuetify 模式时仍完整生成备用详情页。"""
+        monkeypatch.setattr(plugin, "get_render_mode", lambda: ("vuetify", None))
         page = plugin.get_page()
         assert isinstance(page, list)
-        assert page, "JSON 模式下 get_page 不能返回空列表，否则详情页一片空白"
+        assert page, "Vuetify 模式下 get_page 不能返回空列表，否则详情页一片空白"
 
         # _page() 的唯一出口约定：style 必须和根节点一起返回
         components = [node.get("component") for node in page if isinstance(node, dict)]
@@ -273,12 +256,15 @@ class TestHostContract:
     def test_get_page_returns_list(self, plugin):
         assert isinstance(plugin.get_page(), list)
 
-    def test_get_page_json_serializable(self, enabled_plugin):
+    def test_get_page_json_serializable(self, enabled_plugin, monkeypatch):
         """不可序列化的话宿主前端直接白屏。"""
+        monkeypatch.setattr(enabled_plugin, "get_render_mode", lambda: ("vuetify", None))
         json.dumps(enabled_plugin.get_page(), ensure_ascii=False)
 
-    def test_get_page_survives_broken_storage(self, plugin):
-        """存储炸了也要给出可读页面，不能抛异常。"""
+    def test_get_page_survives_broken_storage(self, plugin, monkeypatch):
+        """JSON 回退模式下存储异常仍要给出可读页面，不能抛异常。"""
+        monkeypatch.setattr(plugin, "get_render_mode", lambda: ("vuetify", None))
+
         def boom(key=None, plugin_id=None):
             raise RuntimeError("存储坏了")
 

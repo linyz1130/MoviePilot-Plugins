@@ -507,32 +507,14 @@ class PTRuleKeeper(_PluginBase):
         清空放在读取的同时（take 而不是 get），避免调用方多写一行就忘了清——
         这类「读一次就该消失」的状态，最容易被后来的人在别处又加一次读取。
 
-        ## Vue 模式下必须由 ``api_report`` 来 take
+        ## Vue 模式下由 ``api_report`` 来 take
 
-        宿主在 Vue 模式下**仍然会调一次** ``get_page()``（拿 ``render_mode``），
-        但返回的页面树被**直接丢弃**（``PluginDataDialog.loadPluginUIData``
-        只在 ``render_mode === 'vuetify'`` 时把 ``result.page`` 装进列表）。
-        所以 Vue 模式下 ``get_page()`` 若也 take，回执就被一个没人看的
-        返回值吞掉了——用户导入完回到详情页，什么都看不到，而后端日志
-        一切正常。**这就是「读了但没进模型」的同类：取了但没人看见。**
-
-        因此 ``get_page()`` 在 Vue 模式下走 ``_peek_notice()``（不消费），
-        真正 take 的地方是 ``api_report()``——那才是 Vue 详情页的数据来源。
+        宿主在 Vue 模式下仍会调用 ``get_page()``，但不会使用它的返回值。
+        Vue 详情页从 ``api_report()`` 读取数据，因此成功回执也由该接口取出。
         """
         notice = self._pasted_notice
         self._pasted_notice = None
         return notice or self._pasted_failure
-
-    def _peek_notice(self) -> Optional[str]:
-        """
-        不消费地读一次回执。供 Vue 模式下的 ``get_page()`` 使用。
-
-        与 :meth:`_take_success_notice` 是两个名字而不是一个带参数的函数：
-        「读一次就清」与「只是看一眼」语义相反，用参数的默认值来区分
-        （``take=False``）会让调用点读起来像同一件事，而这正是本项目
-        反复踩过的形态——**一个判据被两种语义共用时方向往往相反**。
-        """
-        return self._pasted_notice or self._pasted_failure
 
     def _is_vue_mode(self) -> bool:
         """
@@ -549,32 +531,15 @@ class PTRuleKeeper(_PluginBase):
         """
         返回详情页 JSON。
 
-        ## Vue 模式下这个返回值会被丢弃
-
-        宿主 ``PluginDataDialog.loadPluginUIData()`` 只有在
-        ``render_mode === 'vuetify'`` 时才把 ``result.page`` 装进列表；
-        vue 模式下它只取 ``render_mode`` 字段，页面树**不渲染**。
-        所以本插件走 Vue 后，这个方法只作为「宿主有个标准接口」的兼容存在。
-
-        ## 因此这里不能 take 回执
-
-        ``_take_success_notice()`` 是读一次就清的语义。vue 模式下如果在这里
-        take，回执就被一个没人看的返回值吞掉了——用户导入完回详情页什么
-        都看不到，后端日志一切正常。所以按模式分流：vue 下只 peek，
-        由 ``api_report()``（Vue 详情页真正的数据来源）来 take。
-
-        ## 内容必须仍然完整构建
-
-        即使会被丢弃也要真算，不能 vue 模式下直接返回空列表：
-        ①宿主可能在未来版本里拿它做降级渲染；②这个方法是 JSON 模式的
-        完整实现，回退渲染模式时它必须还在。返回空列表会让回退时
-        直接白屏，而那时没人会记得「原来是为了省一次计算」。
+        Vue 模式下宿主仍调用本方法读取 ``render_mode``，但不会使用 ``page``。
+        直接返回空列表，避免构建并序列化一棵最终被丢弃的组件树。JSON 模式下
+        仍生成完整详情页；切回该模式时，回退页面和一次性回执行为都保留。
         """
         try:
-            notice = (
-                self._peek_notice() if self._is_vue_mode()
-                else self._take_success_notice()
-            )
+            if self._is_vue_mode():
+                return []
+
+            notice = self._take_success_notice()
             return build_page(
                 self._report,
                 self._current_stats(),
