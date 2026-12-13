@@ -231,6 +231,11 @@ cd ../MoviePilot && python -m pytest tests/integration/plugin/test_host_contract
 
 ## 更新记录
 
+### 0.0.31 Vue 模式跳过未使用的页面树构建
+
+Vue 页面模式下，`get_page()` 直接返回空列表，避免构建并序列化宿主随后会丢弃的 Vuetify 页面树；
+Vuetify 回退模式仍保留完整页面。
+
 ### 0.0.30 样式整片失效：样式与代码是两条独立缓存路径
 
 0.0.29 上线后用户回了一张图，一句话：
